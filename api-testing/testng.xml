@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<suite name="TestPilot AI API Regression Suite">
+    <test name="REST API Tests">
+        <classes>
+            <class name="com.hari.testpilot.api.tests.AuthApiTest"/>
+            <class name="com.hari.testpilot.api.tests.ProjectApiTest"/>
+            <class name="com.hari.testpilot.api.tests.TestCaseApiTest"/>
+            <class name="com.hari.testpilot.api.tests.DefectApiTest"/>
+            <class name="com.hari.testpilot.api.tests.SprintStoryApiTest"/>
+            <class name="com.hari.testpilot.api.tests.ReportsApiTest"/>
+            <class name="com.hari.testpilot.api.tests.AiApiTest"/>
+            <class name="com.hari.testpilot.api.tests.SearchApiTest"/>
+        </classes>
+    </test>
+</suite>

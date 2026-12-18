@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<suite name="TestPilot AI Regression Suite">
+    <test name="UI Tests">
+        <classes>
+            <class name="com.hari.testpilot.tests.LoginTest"/>
+            <class name="com.hari.testpilot.tests.DashboardTest"/>
+            <class name="com.hari.testpilot.tests.ProjectTest"/>
+            <class name="com.hari.testpilot.tests.TestCaseTest"/>
+            <class name="com.hari.testpilot.tests.DefectTest"/>
+            <class name="com.hari.testpilot.tests.SprintBoardTest"/>
+            <class name="com.hari.testpilot.tests.ReportsTest"/>
+            <class name="com.hari.testpilot.tests.AiInsightsTest"/>
+            <class name="com.hari.testpilot.tests.ChatbotTest"/>
+            <class name="com.hari.testpilot.tests.SearchFilterTest"/>
+        </classes>
+    </test>
+</suite>
