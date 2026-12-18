@@ -1,151 +1,90 @@
-// REST API client for the Spring Boot backend.
-// - Sends "Authorization: Bearer <token>" when a session token is stored.
-// - Network failures (backend unreachable) throw an error with isNetwork=true
-//   so callers can switch to the clearly-labelled offline demo mode.
-// - HTTP failures throw an error with .status set (401/403/400/...).
-const BASE = '/api';
+// Talks to the Spring Boot backend. Every call returns { ok, data, error }.
+// If the backend is not running, `ok` is false and the UI shows demo data
+// with a banner explaining how to start the server.
 
-export const TOKEN_KEY = 'testpilot.token';
-export const USER_KEY = 'testpilot.user';
-export const DEMO_KEY = 'testpilot.demoMode';
-
-export function getToken() {
-  try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; }
-}
-
-export function saveSession(token, user, demoMode) {
-  try {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(user));
-    localStorage.setItem(DEMO_KEY, demoMode ? 'true' : 'false');
-  } catch (e) { /* storage unavailable - session lasts for this page only */ }
-}
-
-export function clearSession() {
-  try {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-    localStorage.removeItem(DEMO_KEY);
-  } catch (e) { /* ignore */ }
-}
-
-export function storedSession() {
-  try {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const userRaw = localStorage.getItem(USER_KEY);
-    if (!token || !userRaw) return null;
-    return {
-      token,
-      user: JSON.parse(userRaw),
-      demoMode: localStorage.getItem(DEMO_KEY) === 'true' || token.startsWith('demo-')
-    };
-  } catch (e) {
-    return null;
-  }
-}
+const BASE = (import.meta.env.VITE_API_BASE || '') + '/api';
 
 async function request(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  const token = getToken();
-  if (token) headers.Authorization = 'Bearer ' + token;
-
-  let response;
   try {
-    response = await fetch(BASE + path, { ...options, headers });
-  } catch (e) {
-    const err = new Error('Backend unreachable');
-    err.isNetwork = true;
-    throw err;
-  }
-
-  if (!response.ok) {
-    let message = 'Request failed with status ' + response.status;
-    try {
-      const body = await response.json();
-      if (body.message) message = body.message;
-      else if (body.error) message = body.error;
-    } catch (e) { /* keep default message */ }
-    const err = new Error(message);
-    err.status = response.status;
-    throw err;
-  }
-
-  if (response.status === 204) return null;
-  const text = await response.text();
-  if (!text) return null;
-  try { return JSON.parse(text); } catch (e) { return text; }
-}
-
-function queryString(params) {
-  const p = new URLSearchParams();
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '' && value !== 'All') {
-      p.set(key, value);
+    const res = await fetch(`${BASE}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      return { ok: false, data: null, error: body?.message || `Request failed (${res.status})` };
     }
-  });
-  const s = p.toString();
-  return s ? '?' + s : '';
-}
-
-// List endpoints return { content, page, size, totalElements, totalPages }.
-// Handle a plain array too, defensively.
-export function unwrapPage(data) {
-  if (Array.isArray(data)) {
-    return { content: data, page: 0, size: data.length, totalElements: data.length, totalPages: 1 };
+    return { ok: true, data: body, error: null };
+  } catch {
+    return { ok: false, data: null, error: 'Backend offline' };
   }
-  if (data && Array.isArray(data.content)) {
-    return {
-      content: data.content,
-      page: data.page ?? 0,
-      size: data.size ?? data.content.length,
-      totalElements: data.totalElements ?? data.content.length,
-      totalPages: data.totalPages ?? 1
-    };
-  }
-  return { content: [], page: 0, size: 0, totalElements: 0, totalPages: 1 };
 }
-
-const post = (path, data) => request(path, { method: 'POST', body: JSON.stringify(data) });
 
 export const api = {
-  // Auth
-  register: (data) => post('/auth/register', data),
-  login: (email, password) => post('/auth/login', { email, password }),
-  me: () => request('/auth/me'),
+  health: () => request('/health'),
 
-  // Paged lists: params may include page, size, sortBy, direction, search + filters
-  list: (resource, params) => request('/' + resource + queryString(params)).then(unwrapPage),
-  getProjects: (params) => api.list('projects', params),
-  getTestCases: (params) => api.list('test-cases', params),
-  getDefects: (params) => api.list('defects', params),
-  getStories: (params) => api.list('stories', params),
-  getSprints: (params) => api.list('sprints', params),
-  getDashboard: () => request('/dashboard'),
+  login: (email, password) =>
+    request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
 
-  create: (resource, data) => post('/' + resource, data),
-  update: (resource, id, data) => request('/' + resource + '/' + id, { method: 'PUT', body: JSON.stringify(data) }),
-  remove: (resource, id) => request('/' + resource + '/' + id, { method: 'DELETE' }),
-  moveStory: (id, status) => request('/stories/' + id + '/move', { method: 'PATCH', body: JSON.stringify({ status }) }),
+  register: (name, email, password, role) =>
+    request('/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password, role }) }),
 
-  // Global search across projects / test cases / defects / stories
-  search: (q) => request('/search' + queryString({ q })),
+  forgotPassword: (email) =>
+    request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
 
-  // Reports
-  reportSummary: () => request('/reports/summary'),
-  reportModulePassRate: () => request('/reports/module-pass-rate'),
-  reportDefectAgeing: () => request('/reports/defect-ageing'),
-  reportExecutionTrend: () => request('/reports/execution-trend'),
-  reportSeverityDistribution: () => request('/reports/severity-distribution'),
+  resetPassword: (email, otp, newPassword) =>
+    request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, otp, newPassword }) }),
 
-  // AI (responses include mode: "spring-ai" or "built-in-fallback")
-  chat: (message) => post('/ai/chat', { message }),
-  aiGenerateTestCases: (requirement) => post('/ai/generate-test-cases', { requirement }),
-  aiDuplicateCheck: (title, description) => post('/ai/duplicate-check', { title, description }),
-  aiSeverity: (title, description) => post('/ai/severity', { title, description }),
-  aiRiskyModules: () => request('/ai/risky-modules'),
-  aiSprintRisk: (sprintId) => request('/ai/sprint-risk' + queryString({ sprintId })),
+  // OTP verification after signup
+  verifyOtp: (email, otp) =>
+    request('/auth/verify-otp', { method: 'POST', body: JSON.stringify({ email, otp }) }),
 
-  // Activity / audit trail
-  activity: (limit) => request('/activity' + queryString({ limit: limit || 20 })),
-  audit: (entityType, entityId) => request('/audit' + queryString({ entityType, entityId }))
+  resendOtp: (email) =>
+    request('/auth/resend-otp', { method: 'POST', body: JSON.stringify({ email }) }),
+
+  dashboard: () => request('/dashboard'),
+  testCases: () => request('/test-cases'),
+  createTestCase: (payload) =>
+    request('/test-cases', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTestCase: (id, payload) =>
+    request(`/test-cases/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteTestCase: (id) => request(`/test-cases/${id}`, { method: 'DELETE' }),
+
+  bugs: () => request('/bugs'),
+  createBug: (payload) =>
+    request('/bugs', { method: 'POST', body: JSON.stringify(payload) }),
+  updateBug: (id, payload) =>
+    request(`/bugs/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteBug: (id) => request(`/bugs/${id}`, { method: 'DELETE' }),
+
+  apiTests: () => request('/api-tests'),
+  createApiTest: (payload) =>
+    request('/api-tests', { method: 'POST', body: JSON.stringify(payload) }),
+  updateApiTest: (id, payload) =>
+    request(`/api-tests/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteApiTest: (id) => request(`/api-tests/${id}`, { method: 'DELETE' }),
+  runApiTest: (id) => request(`/api-tests/${id}/run`, { method: 'POST' }),
+
+  automationTests: () => request('/automation-tests'),
+  createAutomationTest: (payload) =>
+    request('/automation-tests', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAutomationTest: (id, payload) =>
+    request(`/automation-tests/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteAutomationTest: (id) => request(`/automation-tests/${id}`, { method: 'DELETE' }),
+  runAutomationTest: (id) => request(`/automation-tests/${id}/run`, { method: 'POST' }),
+
+  // AI endpoints (Spring AI + OpenAI on the server)
+  aiGenerateTestCases: (feature) =>
+    request('/ai/test-cases', { method: 'POST', body: JSON.stringify({ feature }) }),
+  aiBugReport: (description) =>
+    request('/ai/bug-report', { method: 'POST', body: JSON.stringify({ description }) }),
+  aiChat: (message) =>
+    request('/ai/chat', { method: 'POST', body: JSON.stringify({ message }) }),
+  aiStatus: () => request('/ai/status'),
+
+  reports: () => request('/reports'),
+  users: () => request('/users'),
+  updateUserRole: (id, role) =>
+    request(`/users/${id}/role`, { method: 'PUT', body: JSON.stringify({ role }) }),
+  deleteUser: (id) => request(`/users/${id}`, { method: 'DELETE' }),
 };
