@@ -1,96 +1,121 @@
-// Talks to the Spring Boot backend. Every call returns { ok, data, error }.
-// If the backend is not running, `ok` is false and the UI shows demo data
-// with a banner explaining how to start the server.
+// REST client for the Spring Boot backend (/api/**).
+// In dev, Vite proxies /api to http://localhost:8080 (see vite.config.js).
+// The JWT from login/register is stored in localStorage and sent as
+// "Authorization: Bearer <token>" on every request.
+// When the backend is unreachable, requests throw an error with
+// isNetwork = true so the UI can fall back to offline demo mode.
 
 const BASE = (import.meta.env.VITE_API_BASE || '') + '/api';
+const TOKEN_KEY = 'testpilot_token';
+const USER_KEY = 'testpilot_user';
+const DEMO_KEY = 'testpilot_demo_mode';
 
-async function request(path, options = {}) {
+export function saveSession(token, user, demoMode = false) {
+  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  localStorage.setItem(DEMO_KEY, demoMode ? '1' : '0');
+}
+
+export function loadSession() {
   try {
-    const res = await fetch(`${BASE}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
-      ...options,
-    });
-    const body = await res.json().catch(() => null);
-    if (!res.ok) {
-      const err = { status: res.status, isNetwork: false };
-      if (res.status === 404 || res.status === 405) err.isNetwork = true;
-      return {
-        ok: false,
-        data: null,
-        error: err.isNetwork ? 'Backend offline' : body?.message || `Request failed (${res.status})`,
-      };
-    }
-    return { ok: true, data: body, error: null };
+    const token = localStorage.getItem(TOKEN_KEY);
+    const user = JSON.parse(localStorage.getItem(USER_KEY));
+    const demoMode = localStorage.getItem(DEMO_KEY) === '1';
+    return token && user ? { token, user, demoMode } : null;
   } catch {
-    return { ok: false, data: null, error: 'Backend offline' };
+    return null;
   }
 }
+
+export function clearSession() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+  localStorage.removeItem(DEMO_KEY);
+}
+
+async function request(path, options = {}) {
+  const token = localStorage.getItem(TOKEN_KEY);
+  let response;
+  try {
+    response = await fetch(`${BASE}${path}`, {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token && token !== 'demo-token' ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      ...options,
+    });
+  } catch {
+    const err = new Error(
+      'Cannot reach the backend. Is the Spring Boot server running on port 8080?'
+    );
+    err.isNetwork = true;
+    throw err;
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const err = new Error(data?.message || `Request failed with status ${response.status}`);
+    err.status = response.status;
+    if (response.status === 404 || response.status === 405) err.isNetwork = true;
+    throw err;
+  }
+  return data;
+}
+
+const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) });
+const put = (path, body) => request(path, { method: 'PUT', body: JSON.stringify(body) });
+const patch = (path, body) => request(path, { method: 'PATCH', body: JSON.stringify(body) });
+const del = (path) => request(path, { method: 'DELETE' });
 
 export const api = {
   health: () => request('/health'),
 
-  login: (email, password) =>
-    request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-
-  register: (name, email, password, role) =>
-    request('/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password, role }) }),
-
-  forgotPassword: (email) =>
-    request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
-
+  // Auth
+  login: (email, password) => post('/auth/login', { email, password }),
+  register: (payload) => post('/auth/register', payload),
+  forgotPassword: (email) => post('/auth/forgot-password', { email }),
+  verifyOtp: (email, otp) => post('/auth/verify-otp', { email, otp }),
+  resendOtp: (email) => post('/auth/resend-otp', { email }),
   resetPassword: (email, otp, newPassword) =>
-    request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, otp, newPassword }) }),
+    post('/auth/reset-password', { email, otp, newPassword }),
 
-  // OTP verification after signup
-  verifyOtp: (email, otp) =>
-    request('/auth/verify-otp', { method: 'POST', body: JSON.stringify({ email, otp }) }),
-
-  resendOtp: (email) =>
-    request('/auth/resend-otp', { method: 'POST', body: JSON.stringify({ email }) }),
-
+  // Dashboard
   dashboard: () => request('/dashboard'),
+
+  // Test cases
   testCases: () => request('/test-cases'),
-  createTestCase: (payload) =>
-    request('/test-cases', { method: 'POST', body: JSON.stringify(payload) }),
-  updateTestCase: (id, payload) =>
-    request(`/test-cases/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteTestCase: (id) => request(`/test-cases/${id}`, { method: 'DELETE' }),
+  createTestCase: (payload) => post('/test-cases', payload),
+  updateTestCase: (id, payload) => put(`/test-cases/${id}`, payload),
+  deleteTestCase: (id) => del(`/test-cases/${id}`),
 
+  // Bugs
   bugs: () => request('/bugs'),
-  createBug: (payload) =>
-    request('/bugs', { method: 'POST', body: JSON.stringify(payload) }),
-  updateBug: (id, payload) =>
-    request(`/bugs/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteBug: (id) => request(`/bugs/${id}`, { method: 'DELETE' }),
+  createBug: (payload) => post('/bugs', payload),
+  updateBug: (id, payload) => put(`/bugs/${id}`, payload),
+  deleteBug: (id) => del(`/bugs/${id}`),
 
+  // API tests
   apiTests: () => request('/api-tests'),
-  createApiTest: (payload) =>
-    request('/api-tests', { method: 'POST', body: JSON.stringify(payload) }),
-  updateApiTest: (id, payload) =>
-    request(`/api-tests/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteApiTest: (id) => request(`/api-tests/${id}`, { method: 'DELETE' }),
-  runApiTest: (id) => request(`/api-tests/${id}/run`, { method: 'POST' }),
+  createApiTest: (payload) => post('/api-tests', payload),
+  updateApiTest: (id, payload) => put(`/api-tests/${id}`, payload),
+  deleteApiTest: (id) => del(`/api-tests/${id}`),
+  runApiTest: (id) => post(`/api-tests/${id}/run`, {}),
 
+  // Automation tests
   automationTests: () => request('/automation-tests'),
-  createAutomationTest: (payload) =>
-    request('/automation-tests', { method: 'POST', body: JSON.stringify(payload) }),
-  updateAutomationTest: (id, payload) =>
-    request(`/automation-tests/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteAutomationTest: (id) => request(`/automation-tests/${id}`, { method: 'DELETE' }),
-  runAutomationTest: (id) => request(`/automation-tests/${id}/run`, { method: 'POST' }),
+  createAutomationTest: (payload) => post('/automation-tests', payload),
+  updateAutomationTest: (id, payload) => put(`/automation-tests/${id}`, payload),
+  deleteAutomationTest: (id) => del(`/automation-tests/${id}`),
+  runAutomationTest: (id) => post(`/automation-tests/${id}/run`, {}),
 
-  // AI endpoints (Spring AI + OpenAI on the server)
-  aiGenerateTestCases: (feature) =>
-    request('/ai/test-cases', { method: 'POST', body: JSON.stringify({ feature }) }),
-  aiBugReport: (description) =>
-    request('/ai/bug-report', { method: 'POST', body: JSON.stringify({ description }) }),
-  aiChat: (message) =>
-    request('/ai/chat', { method: 'POST', body: JSON.stringify({ message }) }),
+  // AI (Spring AI + OpenAI on the server)
   aiStatus: () => request('/ai/status'),
+  aiGenerateTestCases: (feature) => post('/ai/test-cases', { feature }),
+  aiBugReport: (description) => post('/ai/bug-report', { description }),
+  aiChat: (message) => post('/ai/chat', { message }),
 
+  // Reports & users
   reports: () => request('/reports'),
   users: () => request('/users'),
-  updateUserRole: (id, role) =>
-    request(`/users/${id}/role`, { method: 'PUT', body: JSON.stringify({ role }) }),
-  deleteUser: (id) => request(`/users/${id}`, { method: 'DELETE' }),
+  updateUserRole: (id, role) => patch(`/users/${id}/role`, { role }),
+  deleteUser: (id) => del(`/users/${id}`),
 };
