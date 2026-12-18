@@ -1,159 +1,69 @@
-// REST client for the Spring Boot backend (/api/**).
-// In dev, Vite proxies /api to http://localhost:8080 (see vite.config.js).
-// The JWT from login/register is stored in localStorage and sent as
-// "Authorization: Bearer <token>" on every request.
-// When the backend is unreachable, requests throw an error with
-// isNetwork = true so the UI can fall back to offline demo mode.
-
+// REST API client for the Spring Boot backend.
+// - Sends "Authorization: Bearer <token>" when a session token is stored.
+// - Network failures (backend unreachable) throw an error with isNetwork=true
+//   so callers can switch to the clearly-labelled offline demo mode.
+// - HTTP failures throw an error with .status set (401/403/400/...).
 const BASE = (import.meta.env.VITE_API_BASE || '') + '/api';
-const TOKEN_KEY = 'testpilot_token';
-const USER_KEY = 'testpilot_user';
-const DEMO_KEY = 'testpilot_demo_mode';
-
-export function saveSession(token, user, demoMode = false) {
-  localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
-  localStorage.setItem(DEMO_KEY, demoMode ? '1' : '0');
-}
-
-export function loadSession() {
-  try {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const user = JSON.parse(localStorage.getItem(USER_KEY));
-    const demoMode = localStorage.getItem(DEMO_KEY) === '1';
-    return token && user ? { token, user, demoMode } : null;
-  } catch {
-    return null;
-  }
-}
-
-export function clearSession() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
-  localStorage.removeItem(DEMO_KEY);
-}
-
+export const TOKEN_KEY = 'testpilot.token';
+export const USER_KEY = 'testpilot.user';
+export const DEMO_KEY = 'testpilot.demoMode';
+export function getToken() { try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; } }
+export function saveSession(token, user, demoMode) { try { localStorage.setItem(TOKEN_KEY, token); localStorage.setItem(USER_KEY, JSON.stringify(user)); localStorage.setItem(DEMO_KEY, demoMode ? 'true' : 'false'); } catch (e) {} }
+export function clearSession() { try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY); localStorage.removeItem(DEMO_KEY); } catch (e) {} }
+export function storedSession() { try { const token = localStorage.getItem(TOKEN_KEY); const userRaw = localStorage.getItem(USER_KEY); if (!token || !userRaw) return null; return { token, user: JSON.parse(userRaw), demoMode: localStorage.getItem(DEMO_KEY) === 'true' || token.startsWith('demo-') }; } catch (e) { return null; } }
 async function request(path, options = {}) {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  const token = getToken();
+  if (token) headers.Authorization = 'Bearer ' + token;
   let response;
-  try {
-    response = await fetch(`${BASE}${path}`, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token && token !== 'demo-token' ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      ...options,
-    });
-  } catch {
-    const err = new Error(
-      'Cannot reach the backend. Is the Spring Boot server running on port 8080?'
-    );
-    err.isNetwork = true;
-    throw err;
-  }
-  const data = await response.json().catch(() => null);
+  try { response = await fetch(BASE + path, { ...options, headers }); }
+  catch (e) { const err = new Error('Backend unreachable'); err.isNetwork = true; throw err; }
   if (!response.ok) {
-    const err = new Error(data?.message || `Request failed with status ${response.status}`);
-    err.status = response.status;
+    let message = 'Request failed with status ' + response.status;
+    try { const body = await response.json(); if (body.message) message = body.message; else if (body.error) message = body.error; } catch (e) {}
+    const err = new Error(message); err.status = response.status;
     if (response.status === 404 || response.status === 405) err.isNetwork = true;
     throw err;
   }
-  return data;
+  if (response.status === 204) return null;
+  const text = await response.text();
+  if (!text) return null;
+  try { return JSON.parse(text); } catch (e) { return text; }
 }
-
-const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) });
-const put = (path, body) => request(path, { method: 'PUT', body: JSON.stringify(body) });
-const patch = (path, body) => request(path, { method: 'PATCH', body: JSON.stringify(body) });
-const del = (path) => request(path, { method: 'DELETE' });
-
-// Spring Data Page<T> responses are { content: [...], totalElements, ... }.
-// These helpers normalize both plain arrays and paged responses.
+function queryString(params) { const p = new URLSearchParams(); Object.entries(params || {}).forEach(([key, value]) => { if (value !== undefined && value !== null && value !== '' && value !== 'All') p.set(key, value); }); const s = p.toString(); return s ? '?' + s : ''; }
 export function unwrapPage(data) {
-  if (Array.isArray(data)) return { content: data, totalElements: data.length, totalPages: 1 };
-  return data ?? { content: [], totalElements: 0, totalPages: 0 };
+  if (Array.isArray(data)) return { content: data, page: 0, size: data.length, totalElements: data.length, totalPages: 1 };
+  if (data && Array.isArray(data.content)) return { content: data.content, page: data.page ?? 0, size: data.size ?? data.content.length, totalElements: data.totalElements ?? data.content.length, totalPages: data.totalPages ?? 1 };
+  return { content: [], page: 0, size: 0, totalElements: 0, totalPages: 1 };
 }
-
-function pageQuery({ page = 0, size = 20, search = '', sortBy, sortDir } = {}) {
-  const params = new URLSearchParams();
-  params.set('page', page);
-  params.set('size', size);
-  if (search) params.set('search', search);
-  if (sortBy) params.set('sortBy', sortBy);
-  if (sortDir) params.set('sortDir', sortDir);
-  return `?${params.toString()}`;
-}
-
+const post = (path, data) => request(path, { method: 'POST', body: JSON.stringify(data) });
 export const api = {
-  health: () => request('/health'),
-
-  // Auth
+  register: (data) => post('/auth/register', data),
   login: (email, password) => post('/auth/login', { email, password }),
-  register: (payload) => post('/auth/register', payload),
-  forgotPassword: (email) => post('/auth/forgot-password', { email }),
-  verifyOtp: (email, otp) => post('/auth/verify-otp', { email, otp }),
-  resendOtp: (email) => post('/auth/resend-otp', { email }),
-  resetPassword: (email, otp, newPassword) =>
-    post('/auth/reset-password', { email, otp, newPassword }),
-
-  // Dashboard
-  dashboard: () => request('/dashboard'),
-
-  // Projects
-  projects: () => request('/projects'),
-  createProject: (payload) => post('/projects', payload),
-  updateProject: (id, payload) => put(`/projects/${id}`, payload),
-  deleteProject: (id) => del(`/projects/${id}`),
-
-  // Sprints
-  sprints: () => request('/sprints'),
-  createSprint: (payload) => post('/sprints', payload),
-  updateSprint: (id, payload) => put(`/sprints/${id}`, payload),
-  deleteSprint: (id) => del(`/sprints/${id}`),
-
-  // User stories
-  stories: () => request('/stories'),
-  createStory: (payload) => post('/stories', payload),
-  updateStory: (id, payload) => put(`/stories/${id}`, payload),
-  deleteStory: (id) => del(`/stories/${id}`),
-
-  // Test cases (paged: { content, totalElements, totalPages })
-  testCases: (query) => request(`/test-cases${pageQuery(query)}`),
-  createTestCase: (payload) => post('/test-cases', payload),
-  updateTestCase: (id, payload) => put(`/test-cases/${id}`, payload),
-  deleteTestCase: (id) => del(`/test-cases/${id}`),
-
-  // Bugs (paged)
-  bugs: (query) => request(`/bugs${pageQuery(query)}`),
-  createBug: (payload) => post('/bugs', payload),
-  updateBug: (id, payload) => put(`/bugs/${id}`, payload),
-  deleteBug: (id) => del(`/bugs/${id}`),
-
-  // API tests
-  apiTests: () => request('/api-tests'),
-  createApiTest: (payload) => post('/api-tests', payload),
-  updateApiTest: (id, payload) => put(`/api-tests/${id}`, payload),
-  deleteApiTest: (id) => del(`/api-tests/${id}`),
-  runApiTest: (id) => post(`/api-tests/${id}/run`, {}),
-
-  // Automation tests
-  automationTests: () => request('/automation-tests'),
-  createAutomationTest: (payload) => post('/automation-tests', payload),
-  updateAutomationTest: (id, payload) => put(`/automation-tests/${id}`, payload),
-  deleteAutomationTest: (id) => del(`/automation-tests/${id}`),
-  runAutomationTest: (id) => post(`/automation-tests/${id}/run`, {}),
-
-  // AI (Spring AI + OpenAI on the server)
-  aiStatus: () => request('/ai/status'),
-  aiGenerateTestCases: (feature) => post('/ai/test-cases', { feature }),
-  aiBugReport: (description) => post('/ai/bug-report', { description }),
-  aiChat: (message) => post('/ai/chat', { message }),
-
-  // Activity / audit (paged)
-  audit: (query) => request(`/audit${pageQuery(query)}`),
-
-  // Reports & users
-  reports: () => request('/reports'),
-  users: () => request('/users'),
-  updateUserRole: (id, role) => patch(`/users/${id}/role`, { role }),
-  deleteUser: (id) => del(`/users/${id}`),
+  me: () => request('/auth/me'),
+  list: (resource, params) => request('/' + resource + queryString(params)).then(unwrapPage),
+  getProjects: (params) => api.list('projects', params),
+  getTestCases: (params) => api.list('test-cases', params),
+  getDefects: (params) => api.list('defects', params),
+  getStories: (params) => api.list('stories', params),
+  getSprints: (params) => api.list('sprints', params),
+  getDashboard: () => request('/dashboard'),
+  create: (resource, data) => post('/' + resource, data),
+  update: (resource, id, data) => request('/' + resource + '/' + id, { method: 'PUT', body: JSON.stringify(data) }),
+  remove: (resource, id) => request('/' + resource + '/' + id, { method: 'DELETE' }),
+  moveStory: (id, status) => request('/stories/' + id + '/move', { method: 'PATCH', body: JSON.stringify({ status }) }),
+  search: (q) => request('/search' + queryString({ q })),
+  reportSummary: () => request('/reports/summary'),
+  reportModulePassRate: () => request('/reports/module-pass-rate'),
+  reportDefectAgeing: () => request('/reports/defect-ageing'),
+  reportExecutionTrend: () => request('/reports/execution-trend'),
+  reportSeverityDistribution: () => request('/reports/severity-distribution'),
+  chat: (message) => post('/ai/chat', { message }),
+  aiGenerateTestCases: (requirement) => post('/ai/generate-test-cases', { requirement }),
+  aiDuplicateCheck: (title, description) => post('/ai/duplicate-check', { title, description }),
+  aiSeverity: (title, description) => post('/ai/severity', { title, description }),
+  aiRiskyModules: () => request('/ai/risky-modules'),
+  aiSprintRisk: (sprintId) => request('/ai/sprint-risk' + queryString({ sprintId })),
+  activity: (limit) => request('/activity' + queryString({ limit: limit || 20 })),
+  audit: (entityType, entityId) => request('/audit' + queryString({ entityType, entityId }))
 };
