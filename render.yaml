@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: testpilot-ai-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: cloud
+      - key: JWT_SECRET
+        generateValue: true
