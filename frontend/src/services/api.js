@@ -66,6 +66,23 @@ const put = (path, body) => request(path, { method: 'PUT', body: JSON.stringify(
 const patch = (path, body) => request(path, { method: 'PATCH', body: JSON.stringify(body) });
 const del = (path) => request(path, { method: 'DELETE' });
 
+// Spring Data Page<T> responses are { content: [...], totalElements, ... }.
+// These helpers normalize both plain arrays and paged responses.
+export function unwrapPage(data) {
+  if (Array.isArray(data)) return { content: data, totalElements: data.length, totalPages: 1 };
+  return data ?? { content: [], totalElements: 0, totalPages: 0 };
+}
+
+function pageQuery({ page = 0, size = 20, search = '', sortBy, sortDir } = {}) {
+  const params = new URLSearchParams();
+  params.set('page', page);
+  params.set('size', size);
+  if (search) params.set('search', search);
+  if (sortBy) params.set('sortBy', sortBy);
+  if (sortDir) params.set('sortDir', sortDir);
+  return `?${params.toString()}`;
+}
+
 export const api = {
   health: () => request('/health'),
 
@@ -81,14 +98,32 @@ export const api = {
   // Dashboard
   dashboard: () => request('/dashboard'),
 
-  // Test cases
-  testCases: () => request('/test-cases'),
+  // Projects
+  projects: () => request('/projects'),
+  createProject: (payload) => post('/projects', payload),
+  updateProject: (id, payload) => put(`/projects/${id}`, payload),
+  deleteProject: (id) => del(`/projects/${id}`),
+
+  // Sprints
+  sprints: () => request('/sprints'),
+  createSprint: (payload) => post('/sprints', payload),
+  updateSprint: (id, payload) => put(`/sprints/${id}`, payload),
+  deleteSprint: (id) => del(`/sprints/${id}`),
+
+  // User stories
+  stories: () => request('/stories'),
+  createStory: (payload) => post('/stories', payload),
+  updateStory: (id, payload) => put(`/stories/${id}`, payload),
+  deleteStory: (id) => del(`/stories/${id}`),
+
+  // Test cases (paged: { content, totalElements, totalPages })
+  testCases: (query) => request(`/test-cases${pageQuery(query)}`),
   createTestCase: (payload) => post('/test-cases', payload),
   updateTestCase: (id, payload) => put(`/test-cases/${id}`, payload),
   deleteTestCase: (id) => del(`/test-cases/${id}`),
 
-  // Bugs
-  bugs: () => request('/bugs'),
+  // Bugs (paged)
+  bugs: (query) => request(`/bugs${pageQuery(query)}`),
   createBug: (payload) => post('/bugs', payload),
   updateBug: (id, payload) => put(`/bugs/${id}`, payload),
   deleteBug: (id) => del(`/bugs/${id}`),
@@ -112,6 +147,9 @@ export const api = {
   aiGenerateTestCases: (feature) => post('/ai/test-cases', { feature }),
   aiBugReport: (description) => post('/ai/bug-report', { description }),
   aiChat: (message) => post('/ai/chat', { message }),
+
+  // Activity / audit (paged)
+  audit: (query) => request(`/audit${pageQuery(query)}`),
 
   // Reports & users
   reports: () => request('/reports'),
