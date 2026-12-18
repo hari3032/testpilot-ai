@@ -12,7 +12,13 @@ async function request(path, options = {}) {
     });
     const body = await res.json().catch(() => null);
     if (!res.ok) {
-      return { ok: false, data: null, error: body?.message || `Request failed (${res.status})` };
+      const err = { status: res.status, isNetwork: false };
+      if (res.status === 404 || res.status === 405) err.isNetwork = true;
+      return {
+        ok: false,
+        data: null,
+        error: err.isNetwork ? 'Backend offline' : body?.message || `Request failed (${res.status})`,
+      };
     }
     return { ok: true, data: body, error: null };
   } catch {
